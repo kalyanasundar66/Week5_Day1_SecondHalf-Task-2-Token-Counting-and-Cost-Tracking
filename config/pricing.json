@@ -1,0 +1,18 @@
+
+{
+    "models": {
+        "gpt-4o-mini": {
+            "input_price_per_1m_tokens": 0.15,
+            "output_price_per_1m_tokens": 0.60
+        },
+        "gpt-4o": {
+            "input_price_per_1m_tokens": 2.50,
+            "output_price_per_1m_tokens": 10.00
+        },
+        "gpt-4.1-mini": {
+            "input_price_per_1m_tokens": 0.40,
+            "output_price_per_1m_tokens": 1.60
+        }
+    },
+    "daily_budget_usd": 1.00
+}
