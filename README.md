@@ -1,21 +1,21 @@
 # Token Counting and Cost Tracking
 
-A FastAPI application for estimating LLM input tokens, tracking actual API usage, calculating request costs, and recording usage in SQLite. The project uses `tiktoken` for pre-request token estimates and the OpenAI response usage fields for actual prompt and completion token counts.
+A FastAPI-based project that estimates LLM input tokens, calculates estimated and actual API costs, records successful usage in SQLite, and exposes a daily usage summary. It uses `tiktoken` for pre-request token estimates and OpenAI response usage fields for actual token counts.
 
-> **Project status:** The API, cost calculations, SQLite persistence, daily budget check, and mocked API tests are implemented. The test run shared for this project completed with **8 passed**. A successful live OpenAI request has not yet been confirmed because the OpenAI account returned an insufficient-quota/no-credits error.
+> **Project status:** The implementation and mocked API tests have been exercised locally. The confirmed test run completed with **8 passed**. A successful live OpenAI call has not been confirmed: the account returned an insufficient-quota/no-credits response (HTTP 429).
 
 ## Features
 
-- Estimate chat input tokens with `tiktoken`.
-- Validate estimated input plus requested output against configured model context limits.
-- Estimate request cost before sending an API request.
-- Read actual `prompt_tokens` and `completion_tokens` from the OpenAI response.
-- Calculate actual request cost and compare it with the estimate.
-- Store successful request usage in SQLite.
+- Estimate chat input tokens using `tiktoken`.
+- Validate input plus requested output against configured model context limits.
+- Estimate request cost before calling the provider.
+- Read actual `prompt_tokens` and `completion_tokens` from the API response.
+- Compare estimated and actual token counts and costs.
+- Store successful API usage in SQLite.
 - Return today's total tokens, cost, and call count from `GET /usage`.
-- Reject requests whose estimated cost would exceed the configured daily budget.
-- Handle common OpenAI errors, including authentication, quota/rate-limit, connection, and API status errors.
-- Test the endpoints without spending API credits by mocking the OpenAI client.
+- Apply an estimated daily budget check and reject requests with HTTP 429 when the projected cost exceeds the configured budget.
+- Handle common OpenAI authentication, quota/rate-limit, connection, and API status errors.
+- Test successful request flows with a mocked OpenAI client, without using API credits.
 
 ## Project Structure
 
@@ -31,41 +31,56 @@ Token Counting and Cost Tracking/
 ├── config/
 │   └── pricing.json
 ├── logs/
-│   └── usage.db              # Created when the app initializes
+│   └── usage.db                 # Created at runtime; normally gitignored
+├── Screenshots/
+│   └── Screenshot_return 429.png
 ├── tests/
 │   ├── __init__.py
 │   ├── test_api.py
 │   ├── test_token_counter.py
 │   └── test_cost_tracker.py
-├── .env                      # Local secret; do not commit
+├── .env                         # Local secret; do not commit
 ├── .env.example
 ├── .gitignore
 ├── requirements.txt
 └── README.md
 ```
 
-The SQLite database is created at `logs/usage.db` when the application initializes. It should normally be excluded from version control.
+## Screenshots
 
-## Technologies
+The `Screenshots/` folder contains a captured Swagger UI response showing the application's handling of an OpenAI quota/credit error. The provider error is mapped to HTTP 429 by the application's error handler.
+
+![Swagger UI showing OpenAI API quota error returned as HTTP 429](Screenshots/Screenshot_return%20429.png)
+
+If the screenshot does not render on GitHub, verify that the image file is committed at exactly this path and that the folder and filename capitalization and spacing match.
+
+## Technologies Used
 
 - Python
-- FastAPI and Uvicorn
+- FastAPI
 - OpenAI Python SDK
 - tiktoken
 - SQLite
 - Pydantic
 - python-dotenv
-- Pytest and HTTPX
+- Uvicorn
+- Pytest
+- HTTPX
 
-## Requirements
+## Architecture and Request Flow
 
-- Python installed on your machine.
-- An OpenAI API key and an API account with available API credits to make live requests.
-- Internet access for live OpenAI API requests.
+1. The client sends a prompt to `POST /chat`.
+2. The application builds the chat messages and estimates input tokens using `tiktoken`.
+3. The application checks the estimated input tokens plus requested output tokens against the configured context limit.
+4. The application estimates request cost using the prices in `config/pricing.json`.
+5. The projected cost is checked against today's recorded spend and the configured daily budget.
+6. If the budget check passes, the application sends the request to OpenAI.
+7. The application reads actual prompt and completion token counts from the response usage object.
+8. Actual cost is calculated using configured model prices.
+9. The successful request usage is stored in SQLite.
+10. The response returns the generated answer, estimated and actual usage, cost comparison, and budget information.
 
-The automated API tests use a mocked OpenAI response and do not require an API key or API credits.
-
-## Installation
+## Installation and Setup
 
 ### 1. Clone the repository
 
@@ -90,7 +105,7 @@ python -m pip install --upgrade pip
 pip install -r requirements.txt
 ```
 
-### 4. Configure the API key
+### 4. Configure the OpenAI API key
 
 Create a `.env` file in the project root:
 
@@ -98,11 +113,13 @@ Create a `.env` file in the project root:
 OPENAI_API_KEY=your_openai_api_key_here
 ```
 
-Do not commit `.env` or share the key in screenshots, logs, or source control. The `.env.example` file should contain only a placeholder.
+Never commit the real `.env` file or expose the API key in screenshots, logs, or source control. The `.env.example` file should contain only a placeholder.
 
-## Pricing Configuration
+**Billing note:** ChatGPT subscriptions and OpenAI API billing are separate. Live requests require an API account with available quota/credits. Automated tests use a mock and do not require API credits.
 
-Edit `config/pricing.json` to configure the model prices and daily budget. Example values used for this exercise:
+### 5. Configure model prices and daily budget
+
+Edit `config/pricing.json`. The following are the example values used in this exercise:
 
 ```json
 {
@@ -124,37 +141,27 @@ Edit `config/pricing.json` to configure the model prices and daily budget. Examp
 }
 ```
 
-These are **sample configuration values for the exercise**, not a statement of current provider prices. Verify the current pricing for the model and account before relying on cost estimates. Keep the configured model names, context limits, and pricing in sync.
+These are exercise configuration values, not a guarantee of current provider prices. Verify current pricing and supported model names before using the calculator for real billing estimates. Keep pricing and context-limit configuration synchronized.
 
 ## Run the Application
 
-From the project root, start the development server:
+From the project root:
 
 ```powershell
 uvicorn app.main:app --reload
 ```
 
-Open the interactive API documentation:
+Open:
 
+- API root: http://127.0.0.1:8000/
 - Swagger UI: http://127.0.0.1:8000/docs
 - OpenAPI schema: http://127.0.0.1:8000/openapi.json
-- Health endpoint: http://127.0.0.1:8000/
 
 ## API Endpoints
 
 ### `GET /` — Health check
 
-Confirms that the FastAPI application is running.
-
-Example response:
-
-```json
-{
-  "message": "Token Counting and Cost Tracking API is running",
-  "documentation": "/docs",
-  "usage_endpoint": "/usage"
-}
-```
+Confirms that the API is running.
 
 ### `POST /chat` — Generate a response and track usage
 
@@ -168,18 +175,9 @@ Example request:
 }
 ```
 
-The endpoint:
+The endpoint returns the generated answer, estimated input tokens, actual input and output tokens, actual total tokens, estimated cost, actual cost, cost difference, daily budget information, and timestamp.
 
-1. Validates that the requested model is configured.
-2. Estimates input tokens with `count_tokens(messages, model)`.
-3. Checks estimated input tokens plus requested output tokens against the configured context limit.
-4. Estimates the request cost from the configured input and output prices.
-5. Checks the estimated request cost against today's recorded spend and the daily budget.
-6. Calls the OpenAI Chat Completions API.
-7. Reads actual `response.usage.prompt_tokens` and `response.usage.completion_tokens`.
-8. Calculates the actual cost, records the usage in SQLite, and returns the answer and usage comparison.
-
-Example response shape (values are illustrative and depend on the prompt and API response):
+Illustrative response shape (values vary by prompt and API response):
 
 ```json
 {
@@ -205,13 +203,11 @@ Example response shape (values are illustrative and depend on the prompt and API
 }
 ```
 
-The values above are examples only; they are not measurements from a live request.
-
 ### `GET /usage` — Today's usage summary
 
-Returns the accumulated usage for the current local date based on the timestamps recorded in SQLite.
+Returns the total tokens, total recorded cost, and number of successful calls for the current local date.
 
-Example response shape:
+Illustrative response shape:
 
 ```json
 {
@@ -224,11 +220,11 @@ Example response shape:
 }
 ```
 
-The values above are illustrative. The endpoint reports successful requests that have been saved in the database.
+The values above are examples, not live measurements.
 
 ## Token Counting
 
-The `app/token_counter.py` module uses `tiktoken.encoding_for_model(model)` to select a tokenizer and counts message text plus estimated chat-formatting overhead.
+The `app/token_counter.py` module uses `tiktoken.encoding_for_model(model)` to select an encoding and count message text with an estimate for chat-formatting overhead.
 
 Example:
 
@@ -246,11 +242,11 @@ estimated_tokens = count_tokens(messages, "gpt-4o-mini")
 print(f"Estimated input tokens: {estimated_tokens}")
 ```
 
-The count is an estimate. Chat message framing, tool definitions, images, and other request features can add tokens not represented by this simple text-message estimator. The context-limit check uses the limits configured in the application; confirm these limits against the current model documentation before production use.
+Token counting is an estimate. Provider-side message framing, tool definitions, images, and other multimodal content can affect actual usage. Context limits are configured in the application and should be checked against current model documentation.
 
 ## Cost Calculation
 
-Prices are configured per one million tokens. The calculation is:
+The application uses prices per one million tokens:
 
 ```text
 input_cost  = (prompt_tokens / 1,000,000) * input_price_per_1m_tokens
@@ -258,57 +254,54 @@ output_cost = (completion_tokens / 1,000,000) * output_price_per_1m_tokens
 total_cost  = input_cost + output_cost
 ```
 
-Before the API request, the application estimates cost using the estimated input count and requested maximum output tokens. After a successful API response, it calculates cost using actual prompt and completion token usage. The difference is returned for comparison.
+Before the API call, the estimate uses estimated input tokens and the requested maximum output tokens. After a successful response, actual cost uses the actual usage values:
 
-The calculation is only as accurate as the prices in `config/pricing.json` and the usage fields returned by the provider.
+```python
+response.usage.prompt_tokens
+response.usage.completion_tokens
+```
+
+The comparison is dependent on the accuracy and currency of the configured prices.
 
 ## SQLite Usage Logging
 
-The database is stored at:
-
-```text
-logs/usage.db
-```
-
-The `usage_logs` table stores:
+Usage is stored in `logs/usage.db` in the `usage_logs` table.
 
 | Column | Description |
 |---|---|
 | `id` | Auto-incrementing record ID |
-| `timestamp` | Local timezone-aware request timestamp |
+| `timestamp` | Timezone-aware request timestamp |
 | `model` | Model name |
-| `prompt_tokens` | Actual input/prompt token count |
-| `completion_tokens` | Actual generated token count |
+| `prompt_tokens` | Actual prompt/input tokens |
+| `completion_tokens` | Actual generated tokens |
 | `total_tokens` | Prompt plus completion tokens |
 | `cost` | Calculated actual cost in USD |
 
-Only successful API responses with usage information are recorded by the chat endpoint. Failed calls are not included in the successful-usage totals.
+The chat endpoint saves records for successful responses that include usage data. Failed requests are not included in successful-usage totals.
 
 ## Daily Budget Protection
 
-The application calculates:
+The application calculates the projected spend as:
 
 ```text
-projected_daily_cost = today's_recorded_cost + estimated_request_cost
+projected_cost = today's_recorded_cost + estimated_request_cost
 ```
 
-When the projected cost is greater than `daily_budget_usd`, the application rejects the request with HTTP **429** before calling OpenAI.
+If the projected cost is greater than `daily_budget_usd`, the application rejects the request with HTTP **429** before making the OpenAI call.
 
-This is an estimate-based application safeguard, not a guaranteed hard billing cap. Estimates can differ from actual usage, and concurrent requests can pass the check before either request has been recorded. Use provider-side spending limits and monitoring for additional protection.
+This is an estimate-based safeguard, not a guaranteed hard spending cap. Estimates may differ from actual usage, and concurrent requests can pass the check before either is recorded. Provider-side spending limits and monitoring should be used for additional protection.
 
 ## Error Handling
 
-| HTTP status | Meaning |
+| HTTP status | Description |
 |---|---|
 | 200 | Successful request |
 | 400 | Unsupported model or context-limit validation failure |
 | 401 | Invalid OpenAI API key |
-| 422 | Invalid request body, such as a non-positive `max_tokens` |
-| 429 | Daily application budget exceeded, or OpenAI quota/rate limit response |
+| 422 | Invalid request body, such as non-positive `max_tokens` |
+| 429 | Application daily budget exceeded or OpenAI quota/rate-limit error |
 | 502 | Other upstream OpenAI API status error or missing usage data |
 | 503 | OpenAI API connection failure |
-
-The exact status for an OpenAI quota/rate-limit response is mapped to 429 by the application. The response message distinguishes the provider error from the application's daily-budget rejection.
 
 ## Testing
 
@@ -318,15 +311,15 @@ Run the API tests:
 python -m pytest tests/test_api.py -v
 ```
 
-Run the complete test suite:
+Run all tests:
 
 ```powershell
 python -m pytest -v
 ```
 
-### Confirmed test run
+### Confirmed test output
 
-The test output shared for this project reported:
+The test output shared during development reported:
 
 ```text
 collected 8 items
@@ -343,11 +336,20 @@ tests/test_api.py::test_context_limit_exceeded PASSED
 8 passed, 31 warnings
 ```
 
-The API tests mock the OpenAI client and use a temporary SQLite database, so they do not consume API credits or write test records to the normal usage database. The 31 warnings shown were dependency deprecation warnings from the installed FastAPI/Starlette test stack; all eight tests passed.
+The API tests mock the OpenAI client and use a temporary SQLite database. They do not use API credits or write test records into the normal usage database. The 31 warnings were deprecation warnings from the installed FastAPI/Starlette test dependencies; all eight tests passed.
+
+## Limitations
+
+- Token counts are estimates and may differ from provider-reported usage.
+- Live requests require a valid OpenAI API key and available API quota/credits.
+- Model prices and context limits must be maintained as provider offerings change.
+- The daily budget check is estimate-based and is not atomic across concurrent requests.
+- SQLite is suitable for this learning project but may not be appropriate for high-concurrency production workloads.
+- Only configured models are supported.
 
 ## Security and Git
 
-Ensure that `.gitignore` excludes secrets, virtual environments, test caches, and local database files:
+Ensure `.gitignore` excludes local secrets, virtual environments, test caches, and the local SQLite database:
 
 ```gitignore
 .venv/
@@ -358,32 +360,18 @@ __pycache__/
 logs/*.db
 ```
 
-Commit `.env.example` with a placeholder only; never commit the real `.env` file or API key.
-
-## Limitations and Future Improvements
-
-- The tokenizer estimates text-message tokens and may not account for all provider-side message framing or multimodal payloads.
-- Model context limits and pricing values require maintenance as provider models and pricing change.
-- The budget check is estimate-based and not atomic across concurrent requests.
-- SQLite is appropriate for this learning project; a production service with concurrent traffic may need a server database and transactional budget reservations.
-- The current implementation uses the Chat Completions API and supports only models listed in the local pricing and context configuration.
-- Live OpenAI functionality requires valid credentials and available API quota.
-
-Possible future improvements include adding atomic budget reservations, configurable timezone handling, per-model usage summaries, CSV export, and integration tests against a provider account with available quota.
+Commit `.env.example` with a placeholder only. Never commit the real `.env` file or API key.
 
 ## Learning Outcomes
 
-This project provides hands-on practice with:
-
-- Tokenization using tiktoken.
+- Tokenization and token estimation with tiktoken.
 - Model context-window validation.
-- Estimated versus actual API token usage.
+- Estimated versus actual prompt and completion token usage.
 - Input/output token cost calculations.
-- FastAPI endpoint development.
-- OpenAI SDK integration and error handling.
-- SQLite persistence.
-- Daily budget checks.
-- Mocking external services and testing with Pytest.
+- FastAPI endpoint development and OpenAI SDK integration.
+- SQLite persistence and daily usage aggregation.
+- Daily budget validation and HTTP error handling.
+- Mocking external API calls and automated testing with Pytest.
 
 ## Author
 
