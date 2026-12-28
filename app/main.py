@@ -38,10 +38,18 @@ from app.database import (
 load_dotenv()
 
 api_key = os.getenv("OPENAI_API_KEY")
+base_url = os.getenv("OPENAI_BASE_URL")
 
-# Allow application startup without an API key.
-# The chat endpoint will report an error if one is missing.
-client = OpenAI(api_key=api_key) if api_key else None
+# Support both OpenAI and Ollama.
+# When OPENAI_BASE_URL is configured, requests go there.
+client = (
+    OpenAI(
+        api_key=api_key,
+        base_url=base_url
+    )
+    if api_key
+    else None
+)
 
 
 # =====================================================
@@ -54,7 +62,6 @@ app = FastAPI(
     version="1.0.0"
 )
 
-# Initialize SQLite database
 initialize_database()
 
 
@@ -73,9 +80,7 @@ class ChatRequest(BaseModel):
 # =====================================================
 
 def get_today_usage():
-    """
-    Return today's total tokens, cost and API calls.
-    """
+    """Return today's total tokens, cost and API calls."""
 
     today = datetime.now().astimezone().date().isoformat()
 
@@ -112,7 +117,6 @@ def get_today_usage():
 
 @app.get("/")
 def home():
-
     return {
         "message": "Token Counting and Cost Tracking API is running",
         "documentation": "/docs",
@@ -127,20 +131,14 @@ def home():
 @app.post("/chat")
 def chat(request: ChatRequest):
 
-    # -------------------------------------------------
-    # Check API key
-    # -------------------------------------------------
-
+    # Step 1: Check API key
     if client is None:
         raise HTTPException(
             status_code=500,
             detail="OPENAI_API_KEY is missing from the .env file."
         )
 
-    # -------------------------------------------------
-    # Validate model
-    # -------------------------------------------------
-
+    # Step 2: Validate model
     if request.model not in MODEL_CONTEXT_LIMITS:
         raise HTTPException(
             status_code=400,
@@ -149,10 +147,7 @@ def chat(request: ChatRequest):
 
     context_limit = MODEL_CONTEXT_LIMITS[request.model]
 
-    # -------------------------------------------------
-    # Prepare messages
-    # -------------------------------------------------
-
+    # Step 3: Prepare messages
     messages = [
         {
             "role": "user",
@@ -160,30 +155,21 @@ def chat(request: ChatRequest):
         }
     ]
 
-    # -------------------------------------------------
-    # Step 1: Count estimated input tokens
-    # -------------------------------------------------
-
+    # Step 4: Estimate input tokens
     try:
-
         estimated_input_tokens = count_tokens(
             messages,
             request.model
         )
 
     except ValueError as error:
-
         raise HTTPException(
             status_code=400,
             detail=str(error)
         )
 
-    # -------------------------------------------------
-    # Step 2: Validate combined context limit
-    # -------------------------------------------------
-
+    # Step 5: Validate context limit
     if estimated_input_tokens + request.max_tokens > context_limit:
-
         raise HTTPException(
             status_code=400,
             detail={
@@ -194,12 +180,8 @@ def chat(request: ChatRequest):
             }
         )
 
-    # -------------------------------------------------
-    # Step 3: Estimate API cost before request
-    # -------------------------------------------------
-
+    # Step 6: Estimate API cost
     try:
-
         estimated_cost = estimate_cost(
             request.model,
             estimated_input_tokens,
@@ -207,16 +189,12 @@ def chat(request: ChatRequest):
         )
 
     except ValueError as error:
-
         raise HTTPException(
             status_code=400,
             detail=str(error)
         )
 
-    # -------------------------------------------------
-    # Step 4: Check daily budget
-    # -------------------------------------------------
-
+    # Step 7: Check daily budget
     today_usage = get_today_usage()
 
     projected_cost = (
@@ -224,7 +202,6 @@ def chat(request: ChatRequest):
     )
 
     if projected_cost > DAILY_BUDGET_USD:
-
         raise HTTPException(
             status_code=429,
             detail={
@@ -245,12 +222,8 @@ def chat(request: ChatRequest):
             }
         )
 
-    # -------------------------------------------------
-    # Step 5: Call OpenAI API
-    # -------------------------------------------------
-
+    # Step 8: Call OpenAI API or Ollama
     try:
-
         response = client.chat.completions.create(
             model=request.model,
             messages=messages,
@@ -258,22 +231,20 @@ def chat(request: ChatRequest):
             temperature=0.7
         )
 
-    # Insufficient credits or API rate limit
     except RateLimitError as error:
+        error_message = str(error).lower()
 
-        error_message = str(error)
-
-        if "insufficient_quota" in error_message.lower() or \
-           "credits" in error_message.lower():
-
+        if (
+            "insufficient_quota" in error_message
+            or "credits" in error_message
+        ):
             detail = (
                 "OpenAI API quota exceeded or no credits remaining. "
                 "Check your API billing."
             )
         else:
-
             detail = (
-                "OpenAI API rate limit exceeded. "
+                "API rate limit exceeded. "
                 "Please try again later."
             )
 
@@ -282,81 +253,69 @@ def chat(request: ChatRequest):
             detail=detail
         )
 
-    # Invalid API key
     except AuthenticationError:
-
         raise HTTPException(
             status_code=401,
-            detail="Invalid OpenAI API key. Check your .env file."
+            detail="API authentication failed. Check your credentials."
         )
 
-    # Connection error
     except APIConnectionError:
-
         raise HTTPException(
             status_code=503,
-            detail="Unable to connect to OpenAI API."
+            detail=(
+                "Unable to connect to the API. "
+                "Check that Ollama or the API server is running."
+            )
         )
 
-    # Other OpenAI API errors
     except APIStatusError as error:
-
         raise HTTPException(
             status_code=502,
-            detail=f"OpenAI API error: {error.message}"
+            detail=f"API error: {error.message}"
         )
 
-    # Unexpected errors
     except Exception as error:
-
         raise HTTPException(
             status_code=500,
             detail=f"Unexpected error: {str(error)}"
         )
 
-    # -------------------------------------------------
-    # Step 6: Read actual API usage
-    # -------------------------------------------------
-
+    # Step 9: Read actual API usage
     if response.usage is None:
-
         raise HTTPException(
             status_code=502,
-            detail="OpenAI response did not contain usage information."
+            detail="API response did not contain usage information."
         )
 
     actual_input_tokens = response.usage.prompt_tokens
-
     actual_output_tokens = response.usage.completion_tokens
 
     actual_total_tokens = (
         actual_input_tokens + actual_output_tokens
     )
 
-    # -------------------------------------------------
-    # Step 7: Calculate actual cost
-    # -------------------------------------------------
-
+    # Step 10: Calculate actual cost
     actual_cost = calculate_actual_cost(
         request.model,
         actual_input_tokens,
         actual_output_tokens
     )
 
-    # -------------------------------------------------
-    # Step 8: Compare estimated and actual usage
-    # -------------------------------------------------
-
+    # Step 11: Compare estimated and actual usage
     token_difference = (
         actual_input_tokens - estimated_input_tokens
     )
 
     cost_difference = actual_cost - estimated_cost
 
-    # -------------------------------------------------
-    # Step 9: Save usage in SQLite
-    # -------------------------------------------------
+    # Required assignment output
+    print(
+        f"Estimated input tokens: {estimated_input_tokens} | "
+        f"Actual: {actual_input_tokens} | "
+        f"Cost: ${actual_cost:.8f}"
+    )
 
+    # Step 12: Save usage in SQLite
     timestamp = datetime.now().astimezone().isoformat()
 
     save_usage(
@@ -367,48 +326,34 @@ def chat(request: ChatRequest):
         cost=actual_cost
     )
 
-    # -------------------------------------------------
-    # Step 10: Return API response
-    # -------------------------------------------------
-
+    # Step 13: Return response
     return {
-
         "model": request.model,
 
         "answer": response.choices[0].message.content,
 
         "token_usage": {
-
             "estimated_input_tokens": estimated_input_tokens,
-
             "actual_input_tokens": actual_input_tokens,
-
             "actual_output_tokens": actual_output_tokens,
-
             "actual_total_tokens": actual_total_tokens,
-
             "token_difference": token_difference
         },
 
         "cost_tracking": {
-
             "estimated_cost_usd": round(
                 estimated_cost, 8
             ),
-
             "actual_cost_usd": round(
                 actual_cost, 8
             ),
-
             "cost_difference_usd": round(
                 cost_difference, 8
             )
         },
 
         "daily_budget": {
-
             "daily_budget_usd": DAILY_BUDGET_USD,
-
             "spent_today_usd": get_today_usage()["total_cost_usd"]
         },
 
@@ -422,25 +367,16 @@ def chat(request: ChatRequest):
 
 @app.get("/usage")
 def usage():
-
-    """
-    Return today's total token usage and API cost.
-    """
+    """Return today's total token usage and API cost."""
 
     today_usage = get_today_usage()
 
     return {
-
         "date": today_usage["date"],
-
         "total_tokens": today_usage["total_tokens"],
-
         "total_cost_usd": today_usage["total_cost_usd"],
-
         "total_calls": today_usage["total_calls"],
-
         "daily_budget_usd": DAILY_BUDGET_USD,
-
         "remaining_budget_usd": round(
             max(
                 0,

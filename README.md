@@ -4,21 +4,31 @@
 
 A FastAPI-based application that estimates LLM input tokens, tracks actual API token usage, calculates API costs, and stores usage records in an SQLite database.
 
-The application integrates OpenAI API and `tiktoken` to estimate token consumption before requests and compares estimated usage against actual API response usage.
+The application uses `tiktoken` to estimate token consumption before requests and compares the estimate with actual usage returned by an OpenAI-compatible API.
 
-It also implements a daily spending budget mechanism to prevent requests when the estimated cost exceeds the configured budget.
+It supports:
+- OpenAI API integration.
+- Local LLM integration through Ollama.
+- Token counting and context-window validation.
+- Estimated and actual API cost calculation.
+- SQLite usage logging.
+- Daily spending budget protection.
+
+For local testing, the application uses the Qwen 2.5 1.5B model through Ollama with an OpenAI-compatible model alias.
+
+> Run on local qwen2.5:1.5b through Ollama; costs use gpt-4o-mini example prices.
 
 ## Objectives
 
 - Count input tokens using `tiktoken`.
-- Validate requests against model context limits.
+- Reject requests that exceed the configured context limit.
 - Estimate API costs before making requests.
 - Read actual prompt and completion tokens from API responses.
-- Calculate actual API costs using configured model prices.
+- Calculate actual costs using configured model prices.
 - Compare estimated and actual token usage and costs.
-- Store API usage records in SQLite.
+- Save usage information in SQLite.
 - Provide a GET `/usage` endpoint.
-- Implement a daily API budget limit with HTTP 429 responses.
+- Implement a daily budget limit that returns HTTP 429 when exceeded.
 
 ## Project Structure
 
@@ -40,7 +50,9 @@ Token Counting and Cost Tracking/
 │   └── usage.db
 │
 ├── Screenshots/
-│   └── Screenshot_return 429.png
+│   ├── 01-successful-chat.png
+│   ├── 02-usage-summary.png
+│   └── 03-openai-quota-error.png
 │
 ├── tests/
 │   ├── __init__.py
@@ -55,21 +67,13 @@ Token Counting and Cost Tracking/
 └── requirements.txt
 ```
 
-## Screenshots
-
-### OpenAI API Quota Error Handling
-
-The following screenshot demonstrates the application's HTTP 429 error handling when the OpenAI account has insufficient API credits.
-
-![OpenAI API quota error handling](Screenshots/Screenshot_return%20429.png)
-
-The application correctly identifies the OpenAI quota error and returns a meaningful HTTP 429 response instead of an unhandled server error.
-
 ## Technologies Used
 
-- Python
+- Python 3.14
 - FastAPI
-- OpenAI API
+- OpenAI Python SDK
+- Ollama
+- Qwen 2.5 1.5B
 - tiktoken
 - SQLite
 - Pydantic
@@ -81,32 +85,32 @@ The application correctly identifies the OpenAI quota error and returns a meanin
 
 1. The user submits a prompt through POST `/chat`.
 2. The application estimates input tokens using `tiktoken`.
-3. Estimated input and requested output tokens are checked against the model context limit.
-4. The application estimates API cost using configured model pricing.
-5. Estimated cost is checked against the daily budget.
-6. The request is sent to the OpenAI API.
+3. Estimated input and requested output tokens are checked against the configured model context limit.
+4. The application estimates request cost using the configured pricing.
+5. The estimated cost is checked against the remaining daily budget.
+6. The request is sent to the configured OpenAI-compatible API.
 7. Actual prompt and completion token usage is extracted from the response.
-8. Actual API cost is calculated.
+8. Actual cost is calculated.
 9. Usage information is stored in SQLite.
-10. The application returns the generated response and usage statistics.
+10. The application returns the generated answer and usage statistics.
 
 ## Installation and Setup
 
 ### 1. Clone the Repository
 
-```bash
+```powershell
 git clone https://github.com/kalyanasundar66/Week5_Day1_SecondHalf-Task-2-Token-Counting-and-Cost-Tracking.git
 
 cd Week5_Day1_SecondHalf-Task-2-Token-Counting-and-Cost-Tracking
 ```
 
-### 2. Create Virtual Environment
+### 2. Create a Virtual Environment
 
 ```powershell
 python -m venv .venv
 ```
 
-### 3. Activate Virtual Environment
+### 3. Activate the Virtual Environment
 
 ```powershell
 .\.venv\Scripts\Activate.ps1
@@ -122,13 +126,65 @@ pip install -r requirements.txt
 
 Create a `.env` file in the project root.
 
-```dotenv
+For OpenAI API usage:
+
+```env
 OPENAI_API_KEY=your_openai_api_key
 ```
 
-Never upload your actual API key to GitHub.
+For local Ollama usage:
 
-### 6. Pricing Configuration
+```env
+OPENAI_API_KEY=ollama
+OPENAI_BASE_URL=http://localhost:11434/v1
+```
+
+Never upload your actual API credentials to GitHub.
+
+## Local Ollama Configuration
+
+This project was tested using Qwen 2.5 1.5B through Ollama.
+
+### 1. Install and Start Ollama
+
+Install Ollama for Windows and ensure its local service is running.
+
+The default API address is:
+
+```text
+http://localhost:11434
+```
+
+### 2. Download the Model
+
+```powershell
+ollama pull qwen2.5:1.5b
+```
+
+### 3. Create an OpenAI-Compatible Model Alias
+
+```powershell
+ollama cp qwen2.5:1.5b gpt-4o-mini
+```
+
+### 4. Verify the Model
+
+```powershell
+ollama list
+```
+
+### 5. Configure the `.env` File
+
+```env
+OPENAI_API_KEY=ollama
+OPENAI_BASE_URL=http://localhost:11434/v1
+```
+
+The model alias allows the existing application to send requests through the OpenAI-compatible SDK.
+
+**Pricing clarification:** The local Qwen model does not incur OpenAI API charges. The application uses the configured `gpt-4o-mini` example pricing to demonstrate cost calculation. These figures are illustrative, not actual Ollama billing.
+
+## Pricing Configuration
 
 Pricing is maintained in `config/pricing.json`.
 
@@ -136,25 +192,25 @@ Example:
 
 ```json
 {
-    "models": {
-        "gpt-4o-mini": {
-            "input_price_per_1m_tokens": 0.15,
-            "output_price_per_1m_tokens": 0.60
-        },
-        "gpt-4o": {
-            "input_price_per_1m_tokens": 2.50,
-            "output_price_per_1m_tokens": 10.00
-        },
-        "gpt-4.1-mini": {
-            "input_price_per_1m_tokens": 0.40,
-            "output_price_per_1m_tokens": 1.60
-        }
+  "models": {
+    "gpt-4o-mini": {
+      "input_price_per_1m_tokens": 0.15,
+      "output_price_per_1m_tokens": 0.60
     },
-    "daily_budget_usd": 1.00
+    "gpt-4o": {
+      "input_price_per_1m_tokens": 2.50,
+      "output_price_per_1m_tokens": 10.00
+    },
+    "gpt-4.1-mini": {
+      "input_price_per_1m_tokens": 0.40,
+      "output_price_per_1m_tokens": 1.60
+    }
+  },
+  "daily_budget_usd": 1.00
 }
 ```
 
-These are example exercise values. Verify current provider pricing before using them for real billing estimates.
+These are example exercise prices. Verify current provider pricing before using them for real billing estimates.
 
 ## Running the Application
 
@@ -166,11 +222,15 @@ uvicorn app.main:app --reload
 
 Application URL:
 
-`http://127.0.0.1:8000`
+```text
+http://127.0.0.1:8000
+```
 
 Swagger documentation:
 
-`http://127.0.0.1:8000/docs`
+```text
+http://127.0.0.1:8000/docs
+```
 
 ## API Endpoints
 
@@ -190,9 +250,9 @@ Example request:
 
 ```json
 {
-    "message": "Explain what token counting means in LLMs.",
-    "model": "gpt-4o-mini",
-    "max_tokens": 500
+  "message": "Explain what token counting means in LLMs.",
+  "model": "gpt-4o-mini",
+  "max_tokens": 150
 }
 ```
 
@@ -203,8 +263,9 @@ The response includes:
 - Actual input tokens.
 - Actual output tokens.
 - Actual total tokens.
+- Token difference.
 - Estimated API cost.
-- Actual API cost.
+- Actual calculated cost.
 - Cost difference.
 - Daily budget information.
 
@@ -218,16 +279,38 @@ Example response:
 
 ```json
 {
-    "date": "2026-12-28",
-    "total_tokens": 115,
-    "total_cost_usd": 0.00006225,
-    "total_calls": 1,
-    "daily_budget_usd": 1.0,
-    "remaining_budget_usd": 0.99993775
+  "date": "2026-12-28",
+  "total_tokens": 190,
+  "total_cost_usd": 0.000096,
+  "total_calls": 1,
+  "daily_budget_usd": 1.0,
+  "remaining_budget_usd": 0.999904
 }
 ```
 
-The values above are illustrative.
+The values above represent an example of the local Ollama demonstration. Results depend on the actual requests made.
+
+## Screenshots and Demonstration
+
+### 1. Successful Chat API Response
+
+Demonstrates a successful POST `/chat` request through the local Ollama model.
+
+![Successful chat API response](Screenshots/01-successful-chat.png)
+
+### 2. Daily Usage Summary
+
+Demonstrates the GET `/usage` endpoint returning total tokens, total cost, number of calls, and remaining daily budget.
+
+![Daily usage summary](Screenshots/02-usage-summary.png)
+
+### 3. OpenAI API Quota Error Handling
+
+Demonstrates HTTP 429 handling when an OpenAI API account has insufficient credits.
+
+![OpenAI API quota error](Screenshots/03-openai-quota-error.png)
+
+**Note:** This last screenshot demonstrates the provider quota error, not the application's separate daily-budget protection.
 
 ## Token Counting
 
@@ -251,13 +334,15 @@ tokens = count_tokens(
 print(tokens)
 ```
 
-The token estimator includes message-formatting overhead and model-specific context limits.
+The token estimator includes message-formatting overhead and configured model context limits.
 
 Actual API token usage may differ from the estimate.
 
+When running Qwen through Ollama, the difference can be larger because Qwen uses its own tokenizer, whereas `tiktoken` uses an OpenAI tokenizer.
+
 ## Cost Calculation
 
-The application calculates API cost using:
+The application calculates API costs using the following formulas:
 
 ```text
 Input Cost =
@@ -270,7 +355,7 @@ Total Cost =
 Input Cost + Output Cost
 ```
 
-Actual usage is obtained from:
+Actual usage is obtained from the API response:
 
 ```python
 response.usage.prompt_tokens
@@ -297,18 +382,34 @@ The `usage_logs` table contains:
 | prompt_tokens | Actual input tokens |
 | completion_tokens | Actual output tokens |
 | total_tokens | Total tokens |
-| cost | Actual calculated cost |
+| cost | Calculated cost |
 
 Each successful API response is recorded in the database.
 
 ## Daily Budget Protection
 
-The application checks projected request cost against the configured daily budget before calling the OpenAI API.
+The application checks the projected request cost against the configured daily budget before making an API request.
 
-When the estimated cost exceeds the remaining budget, the application returns:
+For example:
+
+```json
+{
+  "daily_budget_usd": 0.0001
+}
+```
+
+When the estimated request cost exceeds the remaining daily budget, the application returns:
 
 ```text
 HTTP 429 - Daily API budget exceeded
+```
+
+After the demonstration, restore the normal budget:
+
+```json
+{
+  "daily_budget_usd": 1.00
+}
 ```
 
 This is an estimate-based safeguard. Concurrent requests and differences between estimated and actual usage can still cause overspending.
@@ -319,10 +420,10 @@ This is an estimate-based safeguard. Concurrent requests and differences between
 |---|---|
 | 200 | Successful request |
 | 400 | Invalid model or context limit exceeded |
-| 401 | Invalid API key |
+| 401 | Invalid API credentials |
 | 422 | Request validation failure |
-| 429 | API quota, rate limit or daily budget exceeded |
-| 502 | OpenAI API error |
+| 429 | API quota, rate limit, or daily budget exceeded |
+| 502 | Upstream API error |
 | 503 | API connection failure |
 
 ## Testing
@@ -343,7 +444,7 @@ python -m pytest -v
 
 ### Test Results
 
-Successfully executed the following tests:
+The following tests were successfully executed:
 
 ```text
 tests/test_api.py::test_home_endpoint PASSED
@@ -360,25 +461,19 @@ tests/test_api.py::test_context_limit_exceeded PASSED
 ===============================
 ```
 
-### Testing Coverage
+The automated API tests use mocked OpenAI responses and do not require paid API credits.
 
-1. Home endpoint validation.
-2. Successful mocked chat request.
-3. SQLite usage logging.
-4. GET `/usage` endpoint.
-5. Daily budget protection.
-6. Invalid model handling.
-7. Invalid maximum token validation.
-8. Context limit rejection.
+The local Ollama demonstration was also used to verify a successful chat response and actual usage logging.
 
-The successful API tests use mocked OpenAI responses and do not require API credits.
-
-The 31 warnings are dependency deprecation warnings from the installed FastAPI/Starlette testing stack. All eight tests passed.
+The 31 warnings are dependency deprecation warnings from the installed FastAPI and Starlette testing stack. All eight tests passed.
 
 ## Limitations
 
 - Token counts are estimates and may differ from actual API usage.
-- Actual API calls require a valid OpenAI API key and available API credits.
+- Qwen and OpenAI use different tokenization methods.
+- Ollama local inference does not incur OpenAI API charges.
+- The configured pricing is illustrative when using Ollama.
+- Actual OpenAI API calls require valid credentials and available API credits.
 - Model pricing must be updated when provider pricing changes.
 - The daily budget check uses estimated cost and is not a guaranteed hard spending cap.
 - SQLite may not be ideal for high-concurrency production workloads.
@@ -388,15 +483,16 @@ The 31 warnings are dependency deprecation warnings from the installed FastAPI/S
 
 - API credentials are stored in environment variables.
 - `.env` is excluded from Git tracking.
-- API keys should never be committed to source control.
-- API errors are handled without exposing API credentials.
+- API keys must never be committed to source control.
+- Screenshots should not expose private company information, email accounts, credentials, or personal data.
+- API errors are handled without intentionally exposing API credentials.
 
 ## Learning Outcomes
 
 Through this project, the following concepts were implemented:
 
-- LLM tokenization using tiktoken.
-- Context window validation.
+- LLM tokenization using `tiktoken`.
+- Context-window validation.
 - Prompt and completion token usage.
 - API cost estimation and calculation.
 - SQLite database integration.
@@ -404,13 +500,15 @@ Through this project, the following concepts were implemented:
 - Daily budget validation.
 - Automated testing using Pytest.
 - Mocking external API responses.
+- OpenAI-compatible local model integration.
+- Ollama model configuration.
 - API error handling.
 
 ## Conclusion
 
-This project demonstrates an LLM usage and cost tracking system that estimates token consumption, calculates API expenses, stores usage records, and enforces an estimated daily spending budget.
+This project demonstrates an LLM usage and cost tracking system that estimates token consumption, calculates API expenses, stores usage records, compares estimated and actual usage, and enforces an estimated daily spending budget.
 
-It provides practical experience with tokenization, API integration, cost monitoring, database management, and automated testing.
+It provides practical experience with tokenization, API integration, local LLM deployment, cost monitoring, database management, and automated testing.
 
 ## Author
 
